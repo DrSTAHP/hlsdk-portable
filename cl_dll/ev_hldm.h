@@ -9,6 +9,7 @@
 #if !defined ( EV_HLDMH )
 #define EV_HLDMH
 
+
 // bullet types
 typedef	enum
 {
@@ -23,6 +24,21 @@ typedef	enum
 	BULLET_MONSTER_MP5,
 	BULLET_MONSTER_12MM
 }Bullet;
+
+typedef struct
+{
+	float flPower; // This is how many solid units this ammo type can "pass through" before "halting".
+	// ...
+
+} PenetrationInfo;
+
+typedef struct
+{
+	const char *pszName;
+	int iId;
+	
+	PenetrationInfo iPenetrationInfo;
+} AmmoInfo;
 
 enum glock_e
 {

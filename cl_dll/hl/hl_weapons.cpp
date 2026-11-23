@@ -47,6 +47,9 @@ static globalvars_t Globals;
 
 static CBasePlayerWeapon *g_pWpns[MAX_WEAPONS];
 
+AmmoInfo g_iAmmoInfos[MAX_AMMO_SLOTS];
+static int giAmmoIndex = 0;
+
 float g_flApplyVel = 0.0;
 int g_irunninggausspred = 0;
 
@@ -67,6 +70,9 @@ CHandGrenade g_HandGren;
 CSatchel g_Satchel;
 CTripmine g_Tripmine;
 CSqueak g_Snark;
+
+void FillPenetrationInfo(const Bullet iBullet);
+void AddAmmoNameToAmmoRegistry( const char *szAmmoname );
 
 /*
 ======================
@@ -124,8 +130,14 @@ void HUD_PrepEntity( CBaseEntity *pEntity, CBasePlayer *pWeaponOwner )
 		( (CBasePlayerWeapon *)pEntity )->m_pPlayer = pWeaponOwner;
 
 		( (CBasePlayerWeapon *)pEntity )->GetItemInfo( &info );
+		
+		if(info.pszAmmo1 && *info.pszAmmo1)
+			AddAmmoNameToAmmoRegistry( info.pszAmmo1 );
+		if(info.pszAmmo2 && *info.pszAmmo2)
+			AddAmmoNameToAmmoRegistry( info.pszAmmo2 );
 
 		g_pWpns[info.iId] = (CBasePlayerWeapon *)pEntity;
+		
 	}
 }
 
@@ -566,6 +578,77 @@ void UTIL_ParticleLine( CBasePlayer *player, float *start, float *end, float lif
 
 /*
 =====================
+FillPenetrationInfo
+
+
+=====================
+*/
+void FillPenetrationInfo(const Bullet iBullet)
+{
+	if(iBullet <= Bullet::BULLET_NONE || iBullet >= MAX_AMMO_SLOTS)
+		return;
+	
+	PenetrationInfo *pPenetrationInfo = &g_iAmmoInfos[iBullet].iPenetrationInfo;
+	ASSERT(pPenetrationInfo)
+
+	switch(iBullet)
+	{
+		case BULLET_PLAYER_9MM:
+		case BULLET_PLAYER_MP5:
+		{
+			pPenetrationInfo->flPower = AMMO_9MM_PEN_POWER;
+			break;
+		}
+		case BULLET_PLAYER_357:
+		{
+			pPenetrationInfo->flPower = AMMO_357_PEN_POWER;
+			break;
+		}
+		case BULLET_PLAYER_BUCKSHOT:
+		{
+			pPenetrationInfo->flPower = AMMO_BUCKSHOT_PEN_POWER;
+			break;
+		}
+		default:
+		{
+			pPenetrationInfo->flPower = 0.f;
+			break;
+		}
+	}
+}
+
+/*
+=====================
+AddAmmoNameToAmmoRegistry
+
+
+=====================
+*/
+void AddAmmoNameToAmmoRegistry( const char *szAmmoname )
+{
+	// make sure it's not already in the registry
+	for( int i = 0; i < MAX_AMMO_SLOTS; i++ )
+	{
+		if( !g_iAmmoInfos[i].pszName)
+			continue;
+
+		if( stricmp( g_iAmmoInfos[i].pszName, szAmmoname ) == 0 )
+			return; // ammo already in registry, just quite
+	}
+
+	giAmmoIndex++;
+	ASSERT( giAmmoIndex < MAX_AMMO_SLOTS );
+	if( giAmmoIndex >= MAX_AMMO_SLOTS )
+		giAmmoIndex = 0;
+
+	g_iAmmoInfos[giAmmoIndex].pszName = szAmmoname;
+	g_iAmmoInfos[giAmmoIndex].iId = giAmmoIndex;   // yes, this info is redundant
+
+	FillPenetrationInfo( static_cast<const Bullet>(giAmmoIndex) );
+}
+
+/*
+=====================
 HUD_InitClientWeapons
 
 Set up weapons, player and functions needed to run weapons code client-side.
@@ -604,6 +687,9 @@ void HUD_InitClientWeapons( void )
 
 	// Allocate a slot for the local player
 	HUD_PrepEntity( &player, NULL );
+
+	memset(g_iAmmoInfos, 0, sizeof(g_iAmmoInfos));
+	giAmmoIndex = 0;
 
 	// Allocate slot(s) for each weapon that we are going to be predicting
 	HUD_PrepEntity( &g_Glock, &player );

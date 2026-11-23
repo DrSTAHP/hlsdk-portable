@@ -47,6 +47,8 @@ void VectorAngles( const float *forward, float *angles );
 
 extern cvar_t *cl_lw;
 
+extern AmmoInfo g_iAmmoInfos[MAX_AMMO_SLOTS];
+
 extern "C"
 {
 // HLDM
@@ -425,32 +427,87 @@ void EV_HLDM_FireBullets( int idx, float *forward, float *right, float *up, int 
 		gEngfuncs.pEventAPI->EV_SetTraceHull( 2 );
 		gEngfuncs.pEventAPI->EV_PlayerTrace( vecSrc, vecEnd, PM_NORMAL, -1, &tr );
 
-		tracer = EV_HLDM_CheckTracer( idx, vecSrc, tr.endpos, forward, right, iBulletType, iTracerFreq, tracerCount );
-
 		// do damage, paint decals
 		if( tr.fraction != 1.0f )
 		{
-			switch( iBulletType )
+			PenetrationInfo pPenetrationInfo = g_iAmmoInfos[iBulletType].iPenetrationInfo;
+			
+			Vector vecPenetrSrc = vecSrc;
+			float flPenetrDistance = flDistance;
+			float flPowerLeft = pPenetrationInfo.flPower;
+			
+			// Bullet penetration FX loop.
+			while(tr.fraction < 1.f && (flPowerLeft > 0.f || pPenetrationInfo.flPower <= 0.f)) 
 			{
-			default:
-			case BULLET_PLAYER_9MM:
-				EV_HLDM_PlayTextureSound( idx, &tr, vecSrc, vecEnd, iBulletType );
-				EV_HLDM_DecalGunshot( &tr, iBulletType );
-				break;
-			case BULLET_PLAYER_MP5:
-				if( !tracer )
+				tracer = EV_HLDM_CheckTracer( idx, vecPenetrSrc, tr.endpos, forward, right, iBulletType, iTracerFreq, tracerCount );
+				switch( iBulletType )
 				{
-					EV_HLDM_PlayTextureSound( idx, &tr, vecSrc, vecEnd, iBulletType );
+				default:
+				case BULLET_PLAYER_9MM:
+					EV_HLDM_PlayTextureSound( idx, &tr, vecPenetrSrc, vecEnd, iBulletType );
 					EV_HLDM_DecalGunshot( &tr, iBulletType );
+					break;
+				case BULLET_PLAYER_MP5:
+					if( !tracer )
+					{
+						EV_HLDM_PlayTextureSound( idx, &tr, vecPenetrSrc, vecEnd, iBulletType );
+						EV_HLDM_DecalGunshot( &tr, iBulletType );
+					}
+					break;
+				case BULLET_PLAYER_BUCKSHOT:
+					EV_HLDM_DecalGunshot( &tr, iBulletType );
+					break;
+				case BULLET_PLAYER_357:
+					EV_HLDM_PlayTextureSound( idx, &tr, vecPenetrSrc, vecEnd, iBulletType );
+					EV_HLDM_DecalGunshot( &tr, iBulletType );
+					break;
 				}
-				break;
-			case BULLET_PLAYER_BUCKSHOT:
+
+				// Don't proceed if we have no power to begin with. 
+				if( pPenetrationInfo.flPower <= 0.f )
+					break;
+
+				const Vector vecEntryPos = tr.endpos;
+				const float flTraveled = (vecEntryPos - static_cast<Vector>(vecSrc)).Length();
+					
+				// Trace forward through the solid and back to the exact position this bullet came out of.
+				qboolean bFoundExit = FALSE;
+				Vector vecApproxExitPos;
+				for(int i = 1; i <= static_cast<int>( flPowerLeft ); i++)
+				{
+					vecApproxExitPos = vecEntryPos + (static_cast<Vector>(vecDir) * static_cast<float>(i));
+					gEngfuncs.pEventAPI->EV_PlayerTrace(vecApproxExitPos, static_cast<Vector>(vecEntryPos), PM_NORMAL, -1, &tr);
+					if( tr.allsolid )
+						break;
+					if ( tr.startsolid )
+						continue;
+
+					bFoundExit = TRUE;
+					break;
+				}
+				if( !bFoundExit )
+					break;
+				
+				const Vector vecExitPos = tr.endpos;
+				const float flThickness = (vecExitPos - vecEntryPos).Length();
+
+				// Apply bullet FX on the exit.
+				EV_HLDM_PlayTextureSound( idx, &tr, vecApproxExitPos, static_cast<Vector>(vecEntryPos), iBulletType );
 				EV_HLDM_DecalGunshot( &tr, iBulletType );
-				break;
-			case BULLET_PLAYER_357:
-				EV_HLDM_PlayTextureSound( idx, &tr, vecSrc, vecEnd, iBulletType );
-				EV_HLDM_DecalGunshot( &tr, iBulletType );
-				break;
+
+				flPowerLeft -= flThickness;
+				flPenetrDistance -= (flThickness + flTraveled);
+				if(flPenetrDistance < 1.f)
+					break;
+
+				// Retrace for next iteration.
+				vecPenetrSrc = vecApproxExitPos;
+				for( i = 0 ; i < 3; i++ )
+				{
+					vecEnd[i] = vecSrc[i] + flPenetrDistance * vecDir[i];
+				}
+
+				gEngfuncs.pEventAPI->EV_PlayerTrace( vecPenetrSrc, vecEnd, PM_NORMAL, -1, &tr );
 			}
 		}
 
