@@ -163,6 +163,11 @@ public:
 #define AMMO_URANIUMBOX_GIVE	20
 #define AMMO_SNARKBOX_GIVE		5
 
+// Ammo penetration values
+#define AMMO_9MM_PEN_POWER 32.f
+#define AMMO_357_PEN_POWER 64.f
+#define AMMO_BUCKSHOT_PEN_POWER 16.f
+
 // bullet types
 typedef	enum
 {
@@ -184,6 +189,7 @@ typedef	enum
 #define ITEM_FLAG_LIMITINWORLD		8
 #define ITEM_FLAG_EXHAUSTIBLE		16 // A player can totally exhaust their ammo supply and lose this weapon
 #define ITEM_FLAG_NOAUTOSWITCHTO	32
+#define ITEM_FLAG_OVERRIDE_PENETRATION 64
 
 #define WEAPON_IS_ONTARGET 0x40
 
@@ -204,8 +210,17 @@ typedef struct
 
 typedef struct
 {
+	float flPower; // This is how many solid units this ammo type can "pass through" before "halting".
+	// ...
+
+} PenetrationInfo;
+
+typedef struct
+{
 	const char *pszName;
 	int iId;
+	
+	PenetrationInfo iPenetrationInfo;
 } AmmoInfo;
 
 // Items that the player has in their inventory that they can use
@@ -230,6 +245,7 @@ public:
 	void FallInit( void );
 	void CheckRespawn( void );
 	virtual int GetItemInfo(ItemInfo *p) { return 0; };	// returns 0 if struct not filled out
+	virtual BOOL GetPenetrationOverride(PenetrationInfo *pPenetrationInfo) { return FALSE; }
 	virtual BOOL CanDeploy( void ) { return TRUE; };
 	virtual BOOL Deploy( )								// returns is deploy was successful
 		 { return TRUE; };
@@ -349,6 +365,7 @@ public:
 	// hle time creep vars
 	float	m_flPrevPrimaryAttack;
 	float	m_flLastFireTime;
+
 };
 
 class CBasePlayerAmmo : public CBaseEntity

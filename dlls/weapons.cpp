@@ -53,6 +53,8 @@ extern int gmsgCurWeapon;
 
 MULTIDAMAGE gMultiDamage;
 
+static void FillPenetrationInfo(const Bullet iBullet);
+
 #define TRACER_FREQ		4			// Tracers fire every fourth bullet
 
 //=========================================================
@@ -223,6 +225,40 @@ void ExplodeModel( const Vector &vecOrigin, float speed, int model, int count )
 }
 #endif
 
+void FillPenetrationInfo(const Bullet iBullet)
+{
+	if(iBullet <= Bullet::BULLET_NONE || iBullet >= MAX_AMMO_SLOTS)
+		return;
+	
+	PenetrationInfo *pPenetrationInfo = &CBasePlayerItem::AmmoInfoArray[iBullet].iPenetrationInfo;
+	ASSERT(pPenetrationInfo)
+
+	switch(iBullet)
+	{
+		case BULLET_PLAYER_9MM:
+		case BULLET_PLAYER_MP5:
+		{
+			pPenetrationInfo->flPower = AMMO_9MM_PEN_POWER;
+			break;
+		}
+		case BULLET_PLAYER_357:
+		{
+			pPenetrationInfo->flPower = AMMO_357_PEN_POWER;
+			break;
+		}
+		case BULLET_PLAYER_BUCKSHOT:
+		{
+			pPenetrationInfo->flPower = AMMO_BUCKSHOT_PEN_POWER;
+			break;
+		}
+		default:
+		{
+			pPenetrationInfo->flPower = 0.f;
+			break;
+		}
+	}
+}
+
 int giAmmoIndex = 0;
 
 // Precaches the ammo and queues the ammo info for sending to clients
@@ -245,6 +281,8 @@ void AddAmmoNameToAmmoRegistry( const char *szAmmoname )
 
 	CBasePlayerItem::AmmoInfoArray[giAmmoIndex].pszName = szAmmoname;
 	CBasePlayerItem::AmmoInfoArray[giAmmoIndex].iId = giAmmoIndex;   // yes, this info is redundant
+
+	FillPenetrationInfo( static_cast<const Bullet>(giAmmoIndex) );
 }
 
 // Precaches the weapon and queues the weapon info for sending to clients

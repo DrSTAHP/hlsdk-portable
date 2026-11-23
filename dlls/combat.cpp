@@ -30,6 +30,7 @@
 #include "weapons.h"
 #include "func_break.h"
 #include "game.h"
+#include "player.h"
 
 extern DLL_GLOBAL Vector		g_vecAttackDir;
 extern DLL_GLOBAL int			g_iSkillLevel;
@@ -1492,6 +1493,7 @@ Vector CBaseEntity::FireBulletsPlayer( ULONG cShots, Vector vecSrc, Vector vecDi
 						y * vecSpread.y * vecUp;
 		Vector vecEnd;
 
+	
 		vecEnd = vecSrc + vecDir * flDistance;
 		UTIL_TraceLine( vecSrc, vecEnd, dont_ignore_monsters, ENT( pev )/*pentIgnore*/, &tr );
 
@@ -1508,37 +1510,113 @@ Vector CBaseEntity::FireBulletsPlayer( ULONG cShots, Vector vecSrc, Vector vecDi
 
 				TEXTURETYPE_PlaySound( &tr, vecSrc, vecEnd, iBulletType );
 				DecalGunshot( &tr, iBulletType );
+
+				// make bullet trails
+				UTIL_BubbleTrail( vecSrc, tr.vecEndPos, (int)( ( flDistance * tr.flFraction ) / 64.0f ) );
 			} 
-			else switch( iBulletType )
-			{
-			default:
-			case BULLET_PLAYER_9MM:
-				pEntity->TraceAttack( pevAttacker, gSkillData.plrDmg9MM, vecDir, &tr, DMG_BULLET );
-				break;
-			case BULLET_PLAYER_MP5:
-				pEntity->TraceAttack( pevAttacker, gSkillData.plrDmgMP5, vecDir, &tr, DMG_BULLET );
-				break;
-			case BULLET_PLAYER_BUCKSHOT:
-				 // make distance based!
-				pEntity->TraceAttack( pevAttacker, gSkillData.plrDmgBuckshot, vecDir, &tr, DMG_BULLET );
-				break;
-			case BULLET_PLAYER_357:
-				pEntity->TraceAttack( pevAttacker, gSkillData.plrDmg357, vecDir, &tr, DMG_BULLET );
-				break;
-			case BULLET_NONE: // FIX
-				pEntity->TraceAttack( pevAttacker, 50, vecDir, &tr, DMG_CLUB );
-				TEXTURETYPE_PlaySound( &tr, vecSrc, vecEnd, iBulletType );
-				// only decal glass
-				if( !FNullEnt( tr.pHit ) && VARS( tr.pHit )->rendermode != 0 )
+			else
+			{  
+				PenetrationInfo pPenetrationInfo = CBasePlayerItem::AmmoInfoArray[iBulletType].iPenetrationInfo;
+
+				// Get penetration override, if exists.
+				CBasePlayer *pPlayerAttacker = dynamic_cast<CBasePlayer*>(CBaseEntity::Instance(pevAttacker));
+				if(pPlayerAttacker)
 				{
-					UTIL_DecalTrace( &tr, DECAL_GLASSBREAK1 + RANDOM_LONG( 0, 2 ) );
+					// Assume that this is the item that's inflicting the fire. May not apply in all cases (?).
+					CBasePlayerItem *pPlayerActiveItem = pPlayerAttacker->m_pActiveItem;
+					if(pPlayerActiveItem)
+						pPlayerActiveItem->GetPenetrationOverride(&pPenetrationInfo);
 				}
 
-				break;
+				Vector vecPenetrSrc = vecSrc;
+				float flPenetrDistance = flDistance;
+				float flPowerLeft = pPenetrationInfo.flPower;
+				float flBaseDamage = 0.f;
+				
+				switch( iBulletType )
+				{
+				default:
+				case BULLET_PLAYER_9MM:
+					flBaseDamage = gSkillData.plrDmg9MM;
+					break;
+				case BULLET_PLAYER_MP5:
+					flBaseDamage = gSkillData.plrDmgMP5;
+					break;
+				case BULLET_PLAYER_BUCKSHOT:
+					// make distance based!
+					flBaseDamage = gSkillData.plrDmgBuckshot;
+					break;
+				case BULLET_PLAYER_357:
+					flBaseDamage = gSkillData.plrDmg357;
+					break;
+				case BULLET_NONE: // FIX
+					flBaseDamage = 50;
+					break;
+				}
+				
+				int iCurrentDamage = flBaseDamage;
+
+				// Bullet penetration loop.
+				while ( tr.flFraction < 1.f && pEntity && ( flPowerLeft > 0.f || pPenetrationInfo.flPower <= 0.f ) )
+				{
+					pEntity->TraceAttack( pevAttacker, iCurrentDamage, vecDir, &tr, DMG_BULLET );
+					if(iBulletType == BULLET_NONE)
+					{
+						TEXTURETYPE_PlaySound( &tr, vecPenetrSrc, vecEnd, iBulletType );
+						// only decal glass
+						if( !FNullEnt( tr.pHit ) && VARS( tr.pHit )->rendermode != 0 )
+						{
+							UTIL_DecalTrace( &tr, DECAL_GLASSBREAK1 + RANDOM_LONG( 0, 2 ) );
+						}
+					}
+
+					// make bullet trails
+					UTIL_BubbleTrail( vecPenetrSrc, tr.vecEndPos, (int)( ( flDistance * tr.flFraction ) / 64.0f ) );
+					
+					// Don't proceed if we have no power to begin with. 
+					if( pPenetrationInfo.flPower <= 0.f )
+						break;
+
+					const Vector vecEntryPos = tr.vecEndPos;
+					const float flTraveled = (vecEntryPos - vecSrc).Length();
+					
+					// Trace forward through the solid and back to the exact position this bullet came out of.
+					BOOL bFoundExit = FALSE;
+					Vector vecApproxExitPos;
+					for(int i = 1; i <= static_cast<int>( flPowerLeft ); i++)
+					{
+						vecApproxExitPos = vecEntryPos + (vecDir * static_cast<float>(i));
+						UTIL_TraceLine(vecApproxExitPos, vecEntryPos, dont_ignore_monsters, ENT( pev ), &tr);
+						if( tr.fAllSolid )
+							break;
+						if( tr.fStartSolid )
+							continue;
+						
+						bFoundExit = TRUE;
+						break;
+					}
+					if( !bFoundExit )
+						break;
+
+					const Vector vecExitPos = tr.vecEndPos;
+					const float flThickness = ( vecExitPos - vecEntryPos ).Length();
+
+					flPowerLeft -= flThickness;
+					iCurrentDamage = static_cast<int>( flBaseDamage * ( flPowerLeft / pPenetrationInfo.flPower ) );
+					
+					flPenetrDistance -= (flThickness + flTraveled);
+					if(flPenetrDistance < 1.f)
+						break;
+
+					// Retrace for next iteration.
+					vecPenetrSrc = vecApproxExitPos;
+					vecEnd = vecPenetrSrc + vecDir * flPenetrDistance;
+
+					UTIL_TraceLine( vecPenetrSrc, vecEnd, dont_ignore_monsters, ENT( pev )/*pentIgnore*/, &tr );
+					pEntity = !FNullEnt(tr.pHit) ? CBaseEntity::Instance( tr.pHit ) : nullptr;
+				}	
 			}
 		}
-		// make bullet trails
-		UTIL_BubbleTrail( vecSrc, tr.vecEndPos, (int)( ( flDistance * tr.flFraction ) / 64.0f ) );
 	}
 	ApplyMultiDamage( pev, pevAttacker );
 
